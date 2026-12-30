@@ -1,0 +1,66 @@
+name: Bun 51881 native validation
+on:
+  push:
+    branches: [claude/validate-parallel-color-51881]
+permissions:
+  contents: read
+concurrency:
+  group: bun-51881-validation
+  cancel-in-progress: true
+jobs:
+  native:
+    if: github.repository == 'cmdr-chara/bun'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 150
+    env:
+      RUSTUP_TOOLCHAIN: nightly-2026-11-14
+      CARGO_BUILD_JOBS: "2"
+      CARGO_INCREMENTAL: "0"
+      CARGO_PROFILE_DEV_DEBUG: "line-tables-only"
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Free disk on ephemeral runner
+        run: |
+          sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup
+          df -h
+      - name: Install exact baseline Bun
+        run: |
+          npm pack @oven/bun-linux-x64@1.5.0-canary.20261230.1 --pack-destination "$RUNNER_TEMP"
+          mkdir -p "$RUNNER_TEMP/bun-baseline"
+          tar -xzf "$RUNNER_TEMP/oven-bun-linux-x64-1.5.0-canary.20261230.1.tgz" -C "$RUNNER_TEMP/bun-baseline"
+          echo "$RUNNER_TEMP/bun-baseline/package/bin" >> "$GITHUB_PATH"
+      - name: Confirm regression on upstream binary
+        run: |
+          bun --revision
+          bun --revision | grep -q eb0b80c9f
+          cd test
+          set +e
+          USE_SYSTEM_BUN=1 bun test ./cli/test/parallel-color.test.ts > "$RUNNER_TEMP/baseline.log" 2>&1
+          rc=$?
+          set -e
+          tail -10 "$RUNNER_TEMP/baseline.log"
+          test "$rc" -eq 1
+          grep -q '4 fail' "$RUNNER_TEMP/baseline.log"
+          grep -q '1 pass' "$RUNNER_TEMP/baseline.log"
+      - name: Install build dependencies
+        run: |
+          wget -qO- https://apt.llvm.org/llvm-snapshot.gpg.key | sudo tee /etc/apt/trusted.gpg.d/apt.llvm.org.asc > /dev/null
+          echo "deb https://apt.llvm.org/$(lsb_release -cs)/ llvm-toolchain-$(lsb_release -cs)-23 main" | sudo tee /etc/apt/sources.list.d/llvm.list > /dev/null
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends build-essential clang-23 lld-23 llvm-23 libclang-rt-23-dev nasm ninja-build ccache pkg-config libtool automake libicu-dev libiconv-hook-dev libedit-dev cmake
+          clang-23 --version
+          rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --component rust-src --component llvm-tools --component rustfmt
+          bun install --frozen-lockfile
+          df -h
+      - name: Build patched Bun
+        run: |
+          bun scripts/build.ts --profile=debug --asan=off --debug-info=lines -j2
+      - name: Run regression against patched Bun
+        run: |
+          bun bd --asan=off --debug-info=lines -j2 test ./test/cli/test/parallel-color.test.ts
+      - name: Run existing parallel suite
+        run: |
+          bun bd --asan=off --debug-info=lines -j2 test ./test/cli/test/parallel.test.ts
