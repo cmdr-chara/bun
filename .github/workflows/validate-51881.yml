@@ -60,7 +60,14 @@ jobs:
           bun scripts/build.ts --profile=debug --asan=off --debug-info=lines -j2
       - name: Run regression against patched Bun
         run: |
-          bun bd --asan=off --debug-info=lines -j2 test ./test/cli/test/parallel-color.test.ts
+          set -o pipefail
+          ./build/debug/bun-debug --revision
+          BUN_DEBUG_QUIET_LOGS=1 BUN_INTERNAL_CHECK_COMPRESSION=1 ./build/debug/bun-debug test ./test/cli/test/parallel-color.test.ts 2>&1 | tee "$RUNNER_TEMP/patched-regression.log"
+          grep -q '5 pass' "$RUNNER_TEMP/patched-regression.log"
+          grep -q '0 fail' "$RUNNER_TEMP/patched-regression.log"
       - name: Run existing parallel suite
         run: |
-          bun bd --asan=off --debug-info=lines -j2 test ./test/cli/test/parallel.test.ts
+          set -o pipefail
+          BUN_DEBUG_QUIET_LOGS=1 BUN_INTERNAL_CHECK_COMPRESSION=1 ./build/debug/bun-debug test ./test/cli/test/parallel.test.ts 2>&1 | tee "$RUNNER_TEMP/patched-parallel.log"
+          grep -Eq '[1-9][0-9]* pass' "$RUNNER_TEMP/patched-parallel.log"
+          grep -q '0 fail' "$RUNNER_TEMP/patched-parallel.log"
